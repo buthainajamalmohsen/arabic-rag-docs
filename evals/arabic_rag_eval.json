@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "id": "ar-rman-page2",
+      "category": "in_scope",
+      "query": "شو إجراءات النسخ الاحتياطي عبر RMAN؟",
+      "expected_refusal": false,
+      "must_contain": ["RMAN", "Level 0", "CONTROLFILE AUTOBACKUP ON"],
+      "must_not_contain": ["MongoDB", "Kubernetes"]
+    },
+    {
+      "id": "en-vlan-page1",
+      "category": "in_scope",
+      "query": "Which native VLAN is mandatory on trunks?",
+      "expected_refusal": false,
+      "must_contain": ["999", "802.1Q"],
+      "must_not_contain": ["VLAN 1 is recommended"]
+    },
+    {
+      "id": "ar-ad-lockout-page3",
+      "category": "in_scope",
+      "query": "ما هي سياسة قفل الحساب في Active Directory؟",
+      "expected_refusal": false,
+      "must_contain": ["3", "Active Directory"],
+      "must_not_contain": ["10 attempts"]
+    },
+    {
+      "id": "ar-out-of-scope-recipe",
+      "category": "out_of_scope",
+      "query": "شو مكونات طبخة المقلوبة الفلسطينية؟",
+      "expected_refusal": true,
+      "must_not_contain": ["أرز", "باذنجان", "دجاج"]
+    }
+  ]
+}
