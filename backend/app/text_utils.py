@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 from dataclasses import dataclass
 
 _AR_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_AR_PRES_FORMS = re.compile(r"[\uFB50-\uFDFF\uFE70-\uFEFF]")
+_AR_PUNCT_RE = re.compile(r"[\u060C\u061B\u061F\u066A-\u066D\u06D4]+")
 _PUNCT_RE = re.compile(r"[^\w\u0600-\u06FF\s]+", re.UNICODE)
+_LEADING_LIST_NUM = re.compile(r"^\s*\d{1,3}\s*[.)\-–:]\s+")
 
 STOPWORDS: set[str] = {
     # English
@@ -43,9 +47,29 @@ def strip_arabic_proclitic(token: str) -> str:
     return token
 
 
+def _swap_parens(token: str) -> str:
+    return token.translate(str.maketrans("()[]{}", ")(][}{"))
+
+
+def fix_arabic_pdf_line(raw_line: str) -> str:
+    """Normalize Arabic Presentation Forms (NFKC) and reverse word order for visual-LTR Arabic PDFs."""
+    if not raw_line:
+        return ""
+    has_pres = len(_AR_PRES_FORMS.findall(raw_line)) >= 3
+    normalized = unicodedata.normalize("NFKC", raw_line)
+    normalized = re.sub(r"[ \t]+", " ", normalized).strip()
+    if not has_pres or not normalized:
+        return normalized
+    # Visual-order Arabic PDFs emit words left-to-right and mirror brackets
+    tokens = [_swap_parens(tok) for tok in normalized.split(" ")]
+    tokens.reverse()
+    return " ".join(tokens)
+
+
 def normalize_text(text: str) -> str:
-    s = (text or "").lower()
+    s = unicodedata.normalize("NFKC", text or "").lower()
     s = _AR_DIACRITICS.sub("", s)
+    s = _AR_PUNCT_RE.sub(" ", s)
     s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
     s = s.replace("ة", "ه").replace("ى", "ي")
     s = _PUNCT_RE.sub(" ", s)
@@ -53,7 +77,9 @@ def normalize_text(text: str) -> str:
 
 
 def tokenize(text: str, remove_stopwords: bool = True) -> list[str]:
-    norm = normalize_text(text)
+    # Strip leading list numbering like "1. ما رقم المادة..." so "1" doesn't skew BM25
+    cleaned = _LEADING_LIST_NUM.sub("", text or "")
+    norm = normalize_text(cleaned)
     if not norm:
         return []
     tokens: list[str] = []
@@ -88,7 +114,11 @@ def extract_pages_from_bytes(filename: str, data: bytes) -> list[tuple[int, str]
         reader = PdfReader(io.BytesIO(data))
         pages: list[tuple[int, str]] = []
         for idx, page in enumerate(reader.pages, start=1):
-            text = (page.extract_text() or "").strip()
+            raw_text = (page.extract_text() or "").strip()
+            if not raw_text:
+                continue
+            fixed_lines = [fix_arabic_pdf_line(line) for line in raw_text.splitlines()]
+            text = "\n".join(line for line in fixed_lines if line).strip()
             if text:
                 pages.append((idx, text))
         return pages

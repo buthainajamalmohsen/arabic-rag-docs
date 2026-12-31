@@ -11,10 +11,26 @@ from fastapi.testclient import TestClient
 from app.main import app, store
 from app.retriever import RagStore
 from app.synthesizer import synthesize_answer
-from app.text_utils import chunk_pages, extract_pages_from_bytes, normalize_text, tokenize
+from app.text_utils import (
+    chunk_pages,
+    extract_pages_from_bytes,
+    fix_arabic_pdf_line,
+    normalize_text,
+    tokenize,
+)
 
 
 class TestArabicRagCore(unittest.TestCase):
+    def test_arabic_presentation_forms_and_visual_order(self) -> None:
+        raw_line = "ﻏﻴﺭ ﺃﻭ ﺍﻟﻜﺘﺎﺒﺔ ﺃﻭ ﺒﺎﻟﻘﻭل ﻭﻨﺸﺭﻩ ﺭﺃﻴﻪ ﻋﻥ ﺍﻟﺘﻌﺒﻴﺭ ﻓﻲ ﺍﻟﺤﻕ ﺇﻨﺴﺎﻥ ﻭﻟﻜل ﺍﻟﺭﺃﻱ، ﺒﺤﺭﻴﺔ ﻤﺴﺎﺱ ﻻ"
+        fixed = fix_arabic_pdf_line(raw_line)
+        self.assertIn("لا مساس بحرية الرأي", fixed)
+        self.assertIn("التعبير", fixed)
+        self.assertIn("حريه", tokenize("1. ما رقم المادة التي تكفل حرية الرأي والتعبير؟"))
+        self.assertIn("تعبير", tokenize("1. ما رقم المادة التي تكفل حرية الرأي والتعبير؟"))
+        self.assertIn("راي", tokenize("لا مساس بحرية الرأي، ولكل إنسان الحق في التعبير"))
+        self.assertNotIn("1", tokenize("1. ما رقم المادة التي تكفل حرية الرأي والتعبير؟"))
+
     def test_arabic_normalization_and_proclitics(self) -> None:
         self.assertEqual(normalize_text("الإِجْرَاءَات"), "الاجراءات")
         toks = tokenize("والنسخ الاحتياطي في البنك")

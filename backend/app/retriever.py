@@ -194,6 +194,11 @@ class RagStore:
         b = 0.75
         raw_bm25: list[float] = []
         ngram_scores: list[float] = []
+        bigram_scores: list[float] = []
+        q_bigrams = [
+            f"{q_tokens[i]} {q_tokens[i + 1]}"
+            for i in range(len(q_tokens) - 1)
+        ]
 
         for r, toks in zip(rows, docs_tokens):
             tf = Counter(toks)
@@ -209,13 +214,22 @@ class RagStore:
                 bm25 += idf * (freq * (k1 + 1.0)) / denom
             raw_bm25.append(bm25)
             ngram_scores.append(_cosine(q_ngrams, _char_ngrams(r["content"], n=3)))
+            if q_bigrams:
+                doc_bigrams = {
+                    f"{toks[i]} {toks[i + 1]}"
+                    for i in range(len(toks) - 1)
+                }
+                hits_bg = sum(1 for bg in q_bigrams if bg in doc_bigrams)
+                bigram_scores.append(hits_bg / len(q_bigrams))
+            else:
+                bigram_scores.append(0.0)
 
         max_bm25 = max(raw_bm25) if raw_bm25 else 0.0
         hits: list[RetrievalHit] = []
-        for r, bm25, ng in zip(rows, raw_bm25, ngram_scores):
+        for r, bm25, ng, bg in zip(rows, raw_bm25, ngram_scores, bigram_scores):
             norm_bm25 = (bm25 / max_bm25) if max_bm25 > 0 else 0.0
-            # Blend lexical BM25 (strong exact match) with char n-gram cosine (Arabic morphology tolerance)
-            combined = 0.68 * norm_bm25 + 0.32 * ng if max_bm25 > 0 else ng * 0.4
+            # Blend lexical BM25, char n-gram cosine (morphology tolerance), and adjacent bigram phrase boost
+            combined = 0.55 * norm_bm25 + 0.25 * ng + 0.20 * bg if max_bm25 > 0 else ng * 0.4
             hits.append(
                 RetrievalHit(
                     chunk_id=r["id"],
