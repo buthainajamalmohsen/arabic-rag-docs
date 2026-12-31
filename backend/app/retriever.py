@@ -191,7 +191,7 @@ class RagStore:
                 df[tok] += 1
 
         k1 = 1.5
-        b = 0.75
+        b = 0.45
         raw_bm25: list[float] = []
         ngram_scores: list[float] = []
         bigram_scores: list[float] = []
@@ -199,6 +199,16 @@ class RagStore:
             f"{q_tokens[i]} {q_tokens[i + 1]}"
             for i in range(len(q_tokens) - 1)
         ]
+
+        # Precompute IDF per unique query token so rare topic words (e.g. "التعليم", "RMAN", "VLAN")
+        # outweigh repeated boilerplate terms (e.g. "مادة", "حق", "لكل", "مواطن").
+        q_unique = list(dict.fromkeys(q_tokens))
+        q_idf = {
+            qt: math.log(1.0 + (n_docs - df.get(qt, 0) + 0.5) / (df.get(qt, 0) + 0.5))
+            for qt in q_unique
+        }
+        total_q_idf = sum(q_idf.values()) or 1.0
+        idf_coverages: list[float] = []
 
         for r, toks in zip(rows, docs_tokens):
             tf = Counter(toks)
@@ -208,11 +218,12 @@ class RagStore:
                 freq = tf.get(qt, 0)
                 if freq == 0:
                     continue
-                doc_freq = df.get(qt, 0)
-                idf = math.log(1.0 + (n_docs - doc_freq + 0.5) / (doc_freq + 0.5))
+                idf = q_idf[qt]
                 denom = freq + k1 * (1.0 - b + b * dl / max(1.0, avgdl))
                 bm25 += idf * (freq * (k1 + 1.0)) / denom
             raw_bm25.append(bm25)
+            matched_idf = sum(q_idf[qt] for qt in q_unique if tf.get(qt, 0) > 0)
+            idf_coverages.append(matched_idf / total_q_idf)
             ngram_scores.append(_cosine(q_ngrams, _char_ngrams(r["content"], n=3)))
             if q_bigrams:
                 doc_bigrams = {
@@ -226,10 +237,10 @@ class RagStore:
 
         max_bm25 = max(raw_bm25) if raw_bm25 else 0.0
         hits: list[RetrievalHit] = []
-        for r, bm25, ng, bg in zip(rows, raw_bm25, ngram_scores, bigram_scores):
+        for r, bm25, ng, bg, cov in zip(rows, raw_bm25, ngram_scores, bigram_scores, idf_coverages):
             norm_bm25 = (bm25 / max_bm25) if max_bm25 > 0 else 0.0
-            # Blend lexical BM25, char n-gram cosine (morphology tolerance), and adjacent bigram phrase boost
-            combined = 0.55 * norm_bm25 + 0.25 * ng + 0.20 * bg if max_bm25 > 0 else ng * 0.4
+            # Blend BM25, IDF-weighted term coverage, char n-gram cosine, and adjacent bigram phrase boost
+            combined = (0.40 * norm_bm25 + 0.30 * cov + 0.18 * ng + 0.12 * bg) if max_bm25 > 0 else ng * 0.4
             hits.append(
                 RetrievalHit(
                     chunk_id=r["id"],

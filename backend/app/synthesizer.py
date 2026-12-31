@@ -36,11 +36,20 @@ class AnswerPayload:
     citations: list[Citation]
 
 
+_ARTICLE_HEAD_RE = re.compile(r"^\s*(?:المادة|مادة|article|section)\s*[\(\s]*\d+", re.IGNORECASE)
+
+
 def _pick_best_sentences(query: str, text: str, max_sentences: int = 3) -> str:
     q_set = set(tokenize(query))
     parts = [p.strip() for p in re.split(r"(?<=[.!?؟])\s+|\n+", text) if p.strip()]
     if not parts:
         return text[:420].strip()
+
+    # If the chunk starts with an article/section heading (e.g. "مادة (24)"),
+    # always preserve the heading so the answer is never detached from its article number.
+    if _ARTICLE_HEAD_RE.match(parts[0]):
+        return re.sub(r"\s+", " ", text).strip()[:560]
+
     scored = []
     for idx, sent in enumerate(parts):
         s_set = set(tokenize(sent))

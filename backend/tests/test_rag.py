@@ -37,6 +37,19 @@ class TestArabicRagCore(unittest.TestCase):
         self.assertIn("نسخ", toks)
         self.assertIn("احتياطي", toks)
 
+    def test_article_aware_chunking_prevents_mixing(self) -> None:
+        raw = (
+            "مادة (22)\nينظم القانون خدمات التأمين الاجتماعي.\n"
+            "مادة (23)\nالمسكن الملائم حق لكل مواطن.\n"
+            "مادة (24)\nالتعليم حق لكل مواطن وإلزامي ومجاني في المدارس العامة."
+        )
+        chunks = chunk_pages([(7, raw)], chunk_size=520, overlap=80)
+        self.assertEqual(len(chunks), 3)
+        self.assertTrue(chunks[0].content.startswith("مادة (22)"))
+        self.assertTrue(chunks[1].content.startswith("مادة (23)"))
+        self.assertTrue(chunks[2].content.startswith("مادة (24)"))
+        self.assertNotIn("المسكن", chunks[2].content)
+
     def test_page_preserving_chunking(self) -> None:
         raw = "Page one text about Oracle RMAN.\n---page---\nPage two text about Cisco ISE."
         pages = extract_pages_from_bytes("policy.md", raw.encode("utf-8"))

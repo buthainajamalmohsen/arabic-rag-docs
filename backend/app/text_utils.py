@@ -12,6 +12,11 @@ _AR_PRES_FORMS = re.compile(r"[\uFB50-\uFDFF\uFE70-\uFEFF]")
 _AR_PUNCT_RE = re.compile(r"[\u060C\u061B\u061F\u066A-\u066D\u06D4]+")
 _PUNCT_RE = re.compile(r"[^\w\u0600-\u06FF\s]+", re.UNICODE)
 _LEADING_LIST_NUM = re.compile(r"^\s*\d{1,3}\s*[.)\-–:]\s+")
+_SECTION_HEADING_RE = re.compile(
+    r"^\s*(?:\)\s*)?(?:المادة|مادة|article|section)\s*[\(\s]*\d+",
+    re.IGNORECASE,
+)
+_FIX_ARTICLE_HEADER_RE = re.compile(r"\)\s*(المادة|مادة)\s*\(\s*(\d+)\s*")
 
 STOPWORDS: set[str] = {
     # English
@@ -63,7 +68,9 @@ def fix_arabic_pdf_line(raw_line: str) -> str:
     # Visual-order Arabic PDFs emit words left-to-right and mirror brackets
     tokens = [_swap_parens(tok) for tok in normalized.split(" ")]
     tokens.reverse()
-    return " ".join(tokens)
+    fixed = " ".join(tokens)
+    fixed = _FIX_ARTICLE_HEADER_RE.sub(r"\1 (\2) ", fixed).strip()
+    return re.sub(r"\s+", " ", fixed)
 
 
 def normalize_text(text: str) -> str:
@@ -139,7 +146,7 @@ def chunk_pages(
     chunk_size: int = 520,
     overlap: int = 80,
 ) -> list[PageChunk]:
-    """Split each page into overlapping sentence-friendly chunks while keeping exact page numbers."""
+    """Split each page into chunks respecting article/section boundaries and keeping exact page numbers."""
     chunks: list[PageChunk] = []
     global_idx = 0
 
@@ -148,7 +155,27 @@ def chunk_pages(
         if not cleaned:
             continue
 
-        paragraphs = [p.strip() for p in re.split(r"\n{2,}", cleaned) if p.strip()]
+        # Normalize inverted visual-order article headers if present
+        cleaned = _FIX_ARTICLE_HEADER_RE.sub(r"\1 (\2) ", cleaned)
+
+        # First split by structural section/article headings so distinct articles never mix in one chunk
+        raw_lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+        has_headings = any(_SECTION_HEADING_RE.match(ln) for ln in raw_lines)
+
+        if has_headings:
+            sections: list[str] = []
+            cur_lines: list[str] = []
+            for ln in raw_lines:
+                if _SECTION_HEADING_RE.match(ln) and cur_lines:
+                    sections.append("\n".join(cur_lines).strip())
+                    cur_lines = [ln]
+                else:
+                    cur_lines.append(ln)
+            if cur_lines:
+                sections.append("\n".join(cur_lines).strip())
+        else:
+            sections = [p.strip() for p in re.split(r"\n{2,}", cleaned) if p.strip()]
+
         buf = ""
 
         def flush(content: str) -> None:
@@ -158,14 +185,30 @@ def chunk_pages(
                 chunks.append(PageChunk(page_number=page_num, chunk_index=global_idx, content=c, char_count=len(c)))
                 global_idx += 1
 
-        for para in paragraphs:
+        for para in sections:
+            is_heading_block = _SECTION_HEADING_RE.match(para) is not None
+            if is_heading_block:
+                if buf:
+                    flush(buf)
+                    buf = ""
+                if len(para) <= chunk_size * 1.6:
+                    flush(para)
+                else:
+                    start = 0
+                    while start < len(para):
+                        end = min(len(para), start + chunk_size)
+                        flush(para[start:end])
+                        if end == len(para):
+                            break
+                        start = max(start + 1, end - overlap)
+                continue
+
             if len(para) <= chunk_size:
                 candidate = f"{buf}\n{para}".strip() if buf else para
                 if len(candidate) <= chunk_size:
                     buf = candidate
                 else:
                     flush(buf)
-                    # Carry tail overlap
                     tail = buf[-overlap:].strip() if overlap and len(buf) > overlap else ""
                     buf = f"{tail} {para}".strip() if tail else para
             else:
