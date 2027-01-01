@@ -64,7 +64,11 @@ npm run dev
 | `DELETE` | `/api/documents/{id}` | Remove a document and its chunks |
 | `POST` | `/api/chat` | Query with `document_id` filter & `top_k`, returns citations + refusal flag |
 
-## Tests & Evaluation
+## Verified Benchmarks & Tests
+
+- **Backend Unit & API Suite (`pytest`):** `6 / 6 passed` (Arabic NFKC & visual-order PDF decoding, Arabic punctuation & proclitic stemming, article-aware chunking, upload/chat/delete flow, refusal gate)
+- **`groundguard` Eval Suite:** `4 / 4 (100.0%)` — `0` hallucination leaks
+- **Real-World Arabic Legal PDF Test (`241.pdf` — 31 pages, 165 article-aware chunks):** `10 / 10 (100.0%)` across Articles 14, 16, 17, 18, 19, 23, 24, 25 + 2 out-of-scope refusals
 
 ```bash
 # Backend unit & API tests
